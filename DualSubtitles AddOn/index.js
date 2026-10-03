@@ -244,7 +244,7 @@ app.get('/dual-search/:type/:videoId', async (req, res) => {
     res.json(result);
   } catch (err) {
     console.error('[DualSub] dual-search error:', err);
-    res.json({ found: false, videoKey, error: err.message });
+    res.status(502).json({ found: false, videoKey, error: err.message });
   }
 });
 
@@ -260,6 +260,7 @@ app.get('/dual-fetch/:type/:videoId', async (req, res) => {
     console.log(`[DualSub] dual-fetch cache hit for ${videoKey} (secondaryUrl=${!!info.secondaryUrl})`);
     return res.json({
       found: !!info.secondaryUrl, videoKey,
+      primaryUrl: info.primaryUrl || null,
       secondaryUrl: info.secondaryUrl || null,
       secondaryLang: info.secondaryLang,
       style: info.style,
@@ -271,12 +272,16 @@ app.get('/dual-fetch/:type/:videoId', async (req, res) => {
   console.log(`[DualSub] dual-fetch cache miss for ${videoKey}, searching...`);
   try {
     const userConfig = getLastUserConfig() || {};
-    await subtitleHandler({ type, id: videoId, config: userConfig, extra: {} });
+    await subtitleHandler(
+      { type, id: videoId, config: userConfig, extra: {} },
+      { throwOnSearchError: true }
+    );
     info = getDualInfo(videoKey);
     if (info) {
       console.log(`[DualSub] dual-fetch search ${info.secondaryUrl ? 'succeeded' : 'partial'} for ${videoKey}`);
       return res.json({
         found: !!info.secondaryUrl, videoKey,
+        primaryUrl: info.primaryUrl || null,
         secondaryUrl: info.secondaryUrl || null,
         secondaryLang: info.secondaryLang,
         style: info.style,
@@ -287,7 +292,7 @@ app.get('/dual-fetch/:type/:videoId', async (req, res) => {
     res.json({ found: false, videoKey, available: [] });
   } catch (err) {
     console.error(`[DualSub] dual-fetch error:`, err);
-    res.json({ found: false, videoKey, error: err.message });
+    res.status(502).json({ found: false, videoKey, error: err.message });
   }
 });
 

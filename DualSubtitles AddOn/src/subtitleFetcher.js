@@ -5,10 +5,16 @@ const Cache = require('./cache');
 
 // Stremio community OpenSubtitles addon — requires NO API key
 const OPENSUBTITLES_ADDON = 'https://opensubtitles-v3.strem.io';
+const SEARCH_RETRIES = 2;
+const SEARCH_RETRY_DELAY_MS = 300;
 
 // Cache for search results (5 min) and downloaded files (10 min)
 const searchCache = new Cache(5 * 60 * 1000);
 const downloadCache = new Cache(10 * 60 * 1000);
+
+function delay(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
 
 /**
  * Query the Stremio community OpenSubtitles addon for subtitles.
@@ -16,6 +22,7 @@ const downloadCache = new Cache(10 * 60 * 1000);
  *
  * @param {object} params - { type, id } where type is 'movie'|'series' and id is the Stremio video ID
  * @returns {Promise<Array>} Array of {id, url, lang} subtitle entries
+ * @throws {Error} If the community addon request fails after retrying
  */
 async function searchSubtitles({ type, id }) {
   const cacheKey = `search:${type}:${id}`;
@@ -26,21 +33,39 @@ async function searchSubtitles({ type, id }) {
   const url = `${OPENSUBTITLES_ADDON}/subtitles/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`;
   console.log(`[DualSub] Querying community addon: ${url}`);
 
-  try {
-    const response = await fetch(url, { timeout: 15000 });
-    if (!response.ok) {
-      console.error(`[DualSub] Community addon error: ${response.status} ${response.statusText}`);
-      return [];
+  let lastError;
+  let attempts = 0;
+  for (let attempt = 0; attempt <= SEARCH_RETRIES; attempt++) {
+    attempts = attempt + 1;
+    try {
+      const response = await fetch(url, { timeout: 15000 });
+      if (!response.ok) {
+        const error = new Error(`Community addon error: ${response.status} ${response.statusText}`);
+        error.statusCode = response.status;
+        throw error;
+      }
+
+      const data = await response.json();
+      const results = data.subtitles || [];
+      console.log(`[DualSub] Found ${results.length} subtitles from community addon`);
+      searchCache.set(cacheKey, results);
+      return results;
+    } catch (err) {
+      lastError = err;
+      const isClientError = err.statusCode >= 400
+        && err.statusCode < 500
+        && err.statusCode !== 408
+        && err.statusCode !== 429;
+      if (isClientError || attempt === SEARCH_RETRIES) break;
+
+      console.warn(`[DualSub] Community addon request failed (attempt ${attempts}/${SEARCH_RETRIES + 1}), retrying: ${err.message}`);
+      await delay(SEARCH_RETRY_DELAY_MS * (attempt + 1));
     }
-    const data = await response.json();
-    const results = data.subtitles || [];
-    console.log(`[DualSub] Found ${results.length} subtitles from community addon`);
-    searchCache.set(cacheKey, results);
-    return results;
-  } catch (err) {
-    console.error(`[DualSub] Community addon query failed:`, err.message);
-    return [];
   }
+
+  const message = lastError ? lastError.message : 'Unknown error';
+  console.error(`[DualSub] Community addon query failed after ${attempts} attempt(s): ${message}`);
+  throw new Error(`Community subtitle search failed: ${message}`);
 }
 
 /**

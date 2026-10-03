@@ -535,6 +535,7 @@ ApplicationWindow {
                     if (xhr.status === 200) {
                         try {
                             var info = JSON.parse(xhr.responseText);
+                            var recoveringAfterFailure = dualPollTimer.failCount > 0;
                             // Always activate panel so user can change languages
                             transport.dualSubtitlesActive = true;
                             transport.dualContentType = contentType;
@@ -545,20 +546,35 @@ ApplicationWindow {
                             dualPanel.opensubLangs = info.available || [];
                             dualPanel.secondaryIsEmbedded = false;
                             dualPanel.updateAvailableLangs();
+                            if (recoveringAfterFailure && info.primaryUrl) {
+                                transport.dualPrimarySubUrl = info.primaryUrl;
+                                transport.dualPrimaryManaged = true;
+                                webView.runJavaScript("(function(){ if(!document.getElementById('dual-hide-overlay')){ var s=document.createElement('style'); s.id='dual-hide-overlay'; s.textContent='video::cue{visibility:hidden!important;color:transparent!important} [class*=\"subtitle\"]{visibility:hidden!important} [class*=\"Subtitle\"]{visibility:hidden!important} [class*=\"cue-\"]{visibility:hidden!important}'; document.head.appendChild(s); }})()");
+                                console.log("[DualSub] Search recovered, switching primary to mpv");
+                            }
                             if (info.secondaryUrl) {
                                 transport.dualSecondarySubUrl = info.secondaryUrl;
                                 transport.dualSecondaryStyle = info.style || null;
-                                // Build styled ASS proxy URL using panel settings
-                                var styledUrl = "http://127.0.0.1:7000/dual-styled-sub?url=" + encodeURIComponent(info.secondaryUrl)
-                                    + "&fontSize=" + dualPanel.secFontSize
-                                    + "&color=" + dualPanel.secColor
-                                    + "&borderColor=" + dualPanel.secBorderColor
-                                    + "&borderSize=" + dualPanel.secBorderSize
-                                    + "&bold=" + (dualPanel.secBold ? "true" : "false")
-                                    + "&alignment=" + (dualPanel.secPositionTop ? "8" : "2");
-                                mpv.command(["sub-add", styledUrl, "auto", "DualSecondary"]);
-                                console.log("[DualSub] Loading secondary (" + info.secondaryLang + "): " + styledUrl);
+                                if (recoveringAfterFailure && info.primaryUrl) {
+                                    dualPanel.doReloadBoth();
+                                    console.log("[DualSub] Reloaded both subtitles after search recovered");
+                                } else {
+                                    // Build styled ASS proxy URL using panel settings
+                                    var styledUrl = "http://127.0.0.1:7000/dual-styled-sub?url=" + encodeURIComponent(info.secondaryUrl)
+                                        + "&fontSize=" + dualPanel.secFontSize
+                                        + "&color=" + dualPanel.secColor
+                                        + "&borderColor=" + dualPanel.secBorderColor
+                                        + "&borderSize=" + dualPanel.secBorderSize
+                                        + "&bold=" + (dualPanel.secBold ? "true" : "false")
+                                        + "&alignment=" + (dualPanel.secPositionTop ? "8" : "2");
+                                    mpv.command(["sub-add", styledUrl, "auto", "DualSecondary"]);
+                                    console.log("[DualSub] Loading secondary (" + info.secondaryLang + "): " + styledUrl);
+                                }
                             } else {
+                                if (recoveringAfterFailure && info.primaryUrl) {
+                                    dualPanel.doReloadBoth();
+                                    console.log("[DualSub] Reloaded primary after search recovered");
+                                }
                                 // No OpenSubtitles secondary — try embedded tracks as fallback
                                 var embSec = dualPanel.findEmbeddedTrack(dualPanel.secSecondaryLang);
                                 // If configured secondary lang not in embedded, try first available embedded track
@@ -573,7 +589,7 @@ ApplicationWindow {
                                 }
 
                                 // Also handle primary: if no OpenSubtitles at all, use embedded for primary too
-                                if (info.available && info.available.length === 0 && dualPanel.embeddedTracks.length > 0) {
+                                if (!transport.dualPrimaryManaged && info.available && info.available.length === 0 && dualPanel.embeddedTracks.length > 0) {
                                     var embPri = dualPanel.findEmbeddedTrack(dualPanel.secPrimaryLang);
                                     if (!embPri) {
                                         // Use a different embedded track than secondary if possible
@@ -602,7 +618,7 @@ ApplicationWindow {
                             dualPollTimer.failCount++;
                         }
                     } else {
-                        console.log("[DualSub] dual-fetch request failed: " + xhr.status);
+                        console.log("[DualSub] dual-fetch request failed: " + xhr.status + " body=" + xhr.responseText.substring(0, 300));
                         dualPollTimer.failCount++;
                     }
                 }
@@ -1273,6 +1289,8 @@ ApplicationWindow {
                         } catch(e) {
                             console.log("[DualSub] Language search parse error: " + e);
                         }
+                    } else {
+                        console.log("[DualSub] Language search failed: " + xhr.status + " body=" + xhr.responseText.substring(0, 300));
                     }
                 }
             };
@@ -1340,6 +1358,8 @@ ApplicationWindow {
                         } catch(e) {
                             console.log("[DualSub] Primary language search parse error: " + e);
                         }
+                    } else {
+                        console.log("[DualSub] Primary language search failed: " + xhr.status + " body=" + xhr.responseText.substring(0, 300));
                     }
                 }
             };

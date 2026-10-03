@@ -22,7 +22,7 @@ let lastUserConfig = null;
  * @returns {Function} subtitleHandler(args) => Promise<{subtitles: Array}>
  */
 function createSubtitleHandler(addonBaseUrl) {
-  return async function subtitleHandler(args) {
+  return async function subtitleHandler(args, options) {
     const { type, id, config: userConfig, extra } = args;
 
     const cfg = getConfig(userConfig);
@@ -35,11 +35,13 @@ function createSubtitleHandler(addonBaseUrl) {
 
     console.log(`[DualSub] Request: type=${type}, id=${id}, primary=${cfg.primaryLanguage}, secondary=${cfg.secondaryLanguage}`);
 
-    // Query the community OpenSubtitles addon — uses standard Stremio addon protocol
-    const results = await searchSubtitles({ type, id });
-
     const subtitles = [];
     const videoKey = id.replace(/[^a-zA-Z0-9_:-]/g, '');
+    const dualEntry = {
+      id: `dual-${cfg.primaryLanguage}-${cfg.secondaryLanguage}-${videoKey}`,
+      url: `${addonBaseUrl}/dual-primary/${encodeURIComponent(videoKey)}`,
+      lang: 'DUAL SUBTITLES',
+    };
 
     // Build mpv-compatible style for the secondary subtitle
     const secondaryStyle = {
@@ -50,10 +52,19 @@ function createSubtitleHandler(addonBaseUrl) {
       bold: cfg.secondaryBold === 'checked' || cfg.secondaryBold === true,
     };
 
-    if (!results || results.length === 0) {
+    let results;
+    try {
+      results = await searchSubtitles({ type, id });
+    } catch (err) {
+      console.error(`[DualSub] Subtitle search unavailable for ${id}: ${err.message}`);
+      if (options && options.throwOnSearchError) throw err;
+
+      return { subtitles: [dualEntry], cacheMaxAge: 0 };
+    }
+
+    if (results.length === 0) {
       console.log(`[DualSub] No OpenSubtitles found for ${id} — returning DUAL entry for embedded fallback`);
 
-      // Cache with empty data so QML can detect "no external subs" and fall back to embedded
       dualInfoCache.set(videoKey, {
         primaryUrl: null,
         secondaryUrl: null,
@@ -62,14 +73,7 @@ function createSubtitleHandler(addonBaseUrl) {
         available: [],
       });
 
-      // Still return the DUAL entry so it appears in Stremio's subtitle picker
-      subtitles.push({
-        id: `dual-${cfg.primaryLanguage}-${cfg.secondaryLanguage}-${videoKey}`,
-        url: `${addonBaseUrl}/dual-primary/${encodeURIComponent(videoKey)}`,
-        lang: 'DUAL SUBTITLES',
-      });
-
-      return { subtitles, cacheMaxAge: 0 };
+      return { subtitles: [dualEntry], cacheMaxAge: 0 };
     }
 
     // Find best match for each language
@@ -89,11 +93,6 @@ function createSubtitleHandler(addonBaseUrl) {
     });
 
     // Always create the DUAL entry when any subtitles exist
-    const dualEntry = {
-      id: `dual-${cfg.primaryLanguage}-${cfg.secondaryLanguage}-${videoKey}`,
-      url: `${addonBaseUrl}/dual-primary/${encodeURIComponent(videoKey)}`,
-      lang: 'DUAL SUBTITLES',
-    };
     subtitles.push(dualEntry);
 
     // Also add individual subtitle entries — pass through original objects
